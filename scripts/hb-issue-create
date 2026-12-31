@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# hb-issue-create — Wrapper corporativo HolaBangkok para crear Issues con los 7 campos
+# obligatorios de HB Engineering validados antes de enviar a GitHub.
+set -Eeuo pipefail
+
+usage() {
+	cat <<'EOF'
+Uso:
+  hb-issue-create \
+    --repo HolaBangkok/<repositorio> \
+    --title "Título claro del issue" \
+    --priority <P0|P1|P2|P3> \
+    --status <Draft|Backlog|Todo|In progress|Blocked|Waiting Peter|In review|Done> \
+    --executor <Peter|Nim|OpenCode|Gemini|Mini|Hermes|Pi / Qoder> \
+    --llm <Humano (N/A)|Gemini|GPT / Codex|DeepSeek|Claude|Qwen / Local|Por asignar> \
+    --start YYYY-MM-DD \
+    --target YYYY-MM-DD \
+    --next-action "Próximo paso concreto y verificable" \
+    [--type <Task|Bug|Feature>] \
+    [--label etiq1,etiq2] \
+    [--body "Texto markdown..." | --body-file ruta.md] \
+    [--dry-run]
+
+Notas:
+  - Rechaza localmente (exit 2) si falta cualquiera de los 7 campos o si algún valor no es válido.
+  - Inyecta automáticamente el bloque <!-- hb-meta ... --> al inicio del cuerpo del Issue.
+  - Añade automáticamente la etiqueta de prioridad (P0..P3) y sincroniza con Project #5 si el token
+    local cuenta con permiso `project` (de lo contrario lo sincroniza el workflow de GitHub Actions).
+EOF
+}
+
+REPO=""
+TITLE=""
+TYPE="Task"
+PRIORITY=""
+STATUS_VAL=""
+EXECUTOR=""
+LLM_VAL=""
+START_DATE=""
+TARGET_DATE=""
+NEXT_ACTION=""
+EXTRA_LABELS=""
+BODY_TEXT=""
+BODY_FILE=""
+DRY_RUN="false"
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--repo) REPO="${2:-}"; shift 2 ;;
+	--title) TITLE="${2:-}"; shift 2 ;;
+	--type) TYPE="${2:-}"; shift 2 ;;
+	--priority) PRIORITY="${2:-}"; shift 2 ;;
+	--status) STATUS_VAL="${2:-}"; shift 2 ;;
+	--executor) EXECUTOR="${2:-}"; shift 2 ;;
+	--llm) LLM_VAL="${2:-}"; shift 2 ;;
+	--start|--start-date) START_DATE="${2:-}"; shift 2 ;;
+	--target|--target-date) TARGET_DATE="${2:-}"; shift 2 ;;
+	--next-action) NEXT_ACTION="${2:-}"; shift 2 ;;
+	--label|--labels) EXTRA_LABELS="${2:-}"; shift 2 ;;
+	--body) BODY_TEXT="${2:-}"; shift 2 ;;
+	--body-file) BODY_FILE="${2:-}"; shift 2 ;;
+	--dry-run) DRY_RUN="true"; shift ;;
+	-h|--help) usage; exit 0 ;;
+	*)
+		echo "ERROR: argumento desconocido: $1" >&2
+		usage >&2
+		exit 2
+		;;
+	esac
+done
+
+errors=()
+[[ -n "$REPO" && "$REPO" == */* ]] || errors+=("--repo es obligatorio en formato Owner/Repo (ej. HolaBangkok/stress_test)")
+[[ -n "$TITLE" ]] || errors+=("--title es obligatorio")
+
+case "$TYPE" in
+Task|Bug|Feature) ;;
+*) errors+=("--type inválido: '$TYPE' (permitidos: Task, Bug, Feature)") ;;
+esac
+
+case "$PRIORITY" in
+P0|P1|P2|P3) ;;
+*) errors+=("--priority obligatorio/inválido: '$PRIORITY' (permitidos: P0, P1, P2, P3)") ;;
+esac
+
+case "$STATUS_VAL" in
+"Draft"|"Backlog"|"Todo"|"In progress"|"Blocked"|"Waiting Peter"|"In review"|"Done") ;;
+*) errors+=("--status obligatorio/inválido: '$STATUS_VAL' (permitidos: Draft, Backlog, Todo, In progress, Blocked, Waiting Peter, In review, Done)") ;;
+esac
+
+case "$EXECUTOR" in
+"Peter"|"Nim"|"OpenCode"|"Gemini"|"Mini"|"Hermes"|"Pi / Qoder") ;;
+*) errors+=("--executor obligatorio/inválido: '$EXECUTOR' (permitidos: Peter, Nim, OpenCode, Gemini, Mini, Hermes, Pi / Qoder)") ;;
+esac
+
+case "$LLM_VAL" in
+"Humano (N/A)"|"Gemini"|"GPT / Codex"|"DeepSeek"|"Claude"|"Qwen / Local"|"Por asignar") ;;
+*) errors+=("--llm obligatorio/inválido: '$LLM_VAL' (permitidos: Humano (N/A), Gemini, GPT / Codex, DeepSeek, Claude, Qwen / Local, Por asignar)") ;;
+esac
+
+validate_iso_date() {
+	python3 - "$1" <<'PY'
+import datetime, sys
+try:
+    datetime.date.fromisoformat(sys.argv[1])
+except Exception:
+    sys.exit(1)
+PY
+}
+
+if [[ ! "$START_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! validate_iso_date "$START_DATE"; then
+	errors+=("--start obligatorio/inválido: '$START_DATE' (formato YYYY-MM-DD)")
+fi
+
+if [[ ! "$TARGET_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! validate_iso_date "$TARGET_DATE"; then
+	errors+=("--target obligatorio/inválido: '$TARGET_DATE' (formato YYYY-MM-DD)")
+elif [[ "$START_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ "$TARGET_DATE" < "$START_DATE" ]]; then
+	errors+=("--target ($TARGET_DATE) no puede ser anterior a --start ($START_DATE)")
+fi
+
+clean_na="$(printf '%s' "$NEXT_ACTION" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+if [[ -z "$clean_na" || "$clean_na" == "TBD" || "$clean_na" == "pendiente" || "$clean_na" == "-" ]]; then
+	errors+=("--next-action obligatorio: escribe el próximo paso concreto y verificable")
+fi
+
+if [[ -n "$BODY_FILE" ]]; then
+	if [[ ! -f "$BODY_FILE" ]]; then
+		errors+=("--body-file no existe: '$BODY_FILE'")
+	else
+		BODY_TEXT="$(cat "$BODY_FILE")"
+	fi
+fi
+
+if [ "${#errors[@]}" -gt 0 ]; then
+	echo "ERROR: No se puede crear el Issue — faltan campos obligatorios de HB Engineering:" >&2
+	for e in "${errors[@]}"; do
+		echo "  - $e" >&2
+	done
+	exit 2
+fi
+
+FINAL_BODY="$(cat <<EOF
+<!-- hb-meta
+priority: ${PRIORITY}
+status: ${STATUS_VAL}
+executor: ${EXECUTOR}
+llm: ${LLM_VAL}
+start_date: ${START_DATE}
+target_date: ${TARGET_DATE}
+next_action: ${clean_na}
+-->
+
+${BODY_TEXT}
+EOF
+)"
+
+ALL_LABELS="$PRIORITY"
+if [[ "$TYPE" == "Bug" && ",$EXTRA_LABELS," != *",bug,"* ]]; then
+	ALL_LABELS="${ALL_LABELS},bug"
+fi
+if [[ -n "$EXTRA_LABELS" ]]; then
+	ALL_LABELS="${ALL_LABELS},${EXTRA_LABELS}"
+fi
+
+if [[ "$DRY_RUN" == "true" ]]; then
+	echo "DRY-RUN OK | repo=${REPO} | type=${TYPE} | labels=${ALL_LABELS}"
+	printf '%s\n' "$FINAL_BODY"
+	exit 0
+fi
+
+tmp_body="$(mktemp)"
+trap 'rm -f "$tmp_body"' EXIT
+printf '%s\n' "$FINAL_BODY" > "$tmp_body"
+
+# Asegurar que las etiquetas requeridas existan antes de crear el issue
+IFS=',' read -ra _lbls <<< "$ALL_LABELS"
+for lbl in "${_lbls[@]}"; do
+	lbl="$(printf '%s' "$lbl" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+	[ -n "$lbl" ] || continue
+	gh label create "$lbl" --repo "$REPO" --force >/dev/null 2>&1 || true
+done
+
+ISSUE_URL="$(gh issue create \
+	--repo "$REPO" \
+	--title "$TITLE" \
+	--label "$ALL_LABELS" \
+	--body-file "$tmp_body")"
+
+echo "OK Issue creado: $ISSUE_URL"
+
+# Intento oportunista de setear Issue Type + sincronizar Project #5 si el token local tiene permiso `project`
+ISSUE_NUM="${ISSUE_URL##*/}"
+OWNER="${REPO%%/*}"
+REPO_NAME="${REPO##*/}"
+
+python3 - "$OWNER" "$REPO_NAME" "$ISSUE_NUM" "$TYPE" "$PRIORITY" "$STATUS_VAL" "$EXECUTOR" "$LLM_VAL" "$START_DATE" "$TARGET_DATE" "$clean_na" <<'PY' || true
+import json, subprocess, sys
+
+owner, repo, num, itype, prio, status_v, exec_v, llm_v, sdate, tdate, next_a = sys.argv[1:]
+
+def gql(query, variables):
+    cmd = ["gh", "api", "graphql", "-f", f"query={query}"]
+    for k, v in variables.items():
+        if isinstance(v, int):
+            cmd.extend(["-F", f"{k}={v}"])
+        else:
+            cmd.extend(["-f", f"{k}={v}"])
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        return None
+    return json.loads(p.stdout).get("data")
+
+info = gql(
+    """
+    query($owner:String!, $repo:String!, $num:Int!) {
+      repository(owner:$owner, name:$repo) {
+        issue(number:$num) { id }
+      }
+      organization(login:$owner) {
+        issueTypes(first:20) { nodes { id name } }
+      }
+    }
+    """,
+    {"owner": owner, "repo": repo, "num": int(num)},
+)
+if not info:
+    sys.exit(0)
+
+issue_id = ((info.get("repository") or {}).get("issue") or {}).get("id")
+type_nodes = ((info.get("organization") or {}).get("issueTypes") or {}).get("nodes") or []
+type_id = next((t["id"] for t in type_nodes if t and t.get("name") == itype), None)
+if issue_id and type_id:
+    gql(
+        "mutation($id:ID!, $tid:ID!){ updateIssueIssueType(input:{issueId:$id, issueTypeId:$tid}){ issue { id } } }",
+        {"id": issue_id, "tid": type_id},
+    )
+
+pdata = gql(
+    """
+    query($org:String!) {
+      organization(login:$org) {
+        projectV2(number:5) {
+          id
+          fields(first:40) {
+            nodes {
+              ... on ProjectV2Field { id name }
+              ... on ProjectV2SingleSelectField { id name options { id name } }
+            }
+          }
+        }
+      }
+    }
+    """,
+    {"org": owner},
+)
+if not pdata or not (pdata.get("organization") or {}).get("projectV2"):
+    print("INFO: Sincronización con Project #5 delegada al workflow central de GitHub Actions.")
+    sys.exit(0)
+
+proj = pdata["organization"]["projectV2"]
+pid = proj["id"]
+fields = {n["name"]: n for n in proj["fields"]["nodes"] if n and "name" in n}
+added = gql(
+    "mutation($pid:ID!, $cid:ID!){ addProjectV2ItemById(input:{projectId:$pid, contentId:$cid}){ item { id } } }",
+    {"pid": pid, "cid": issue_id},
+)
+if not added:
+    sys.exit(0)
+iid = added["addProjectV2ItemById"]["item"]["id"]
+
+for fname, opt_name in [("Status", status_v), ("Priority", prio), ("Executor", exec_v), ("LLM", llm_v)]:
+    fn = fields.get(fname)
+    oid = next((o["id"] for o in (fn or {}).get("options", []) if o["name"] == opt_name), None)
+    if fn and oid:
+        subprocess.run(
+            ["gh", "api", "graphql", "-f",
+             'query=mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}',
+             "-f", f"p={pid}", "-f", f"i={iid}", "-f", f"f={fn['id']}", "-f", f"o={oid}"],
+            capture_output=True, text=True
+        )
+
+for fname, dval in [("Start date", sdate), ("Target date", tdate)]:
+    fn = fields.get(fname)
+    if fn:
+        subprocess.run(
+            ["gh", "api", "graphql", "-f",
+             'query=mutation($p:ID!,$i:ID!,$f:ID!,$d:Date!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{date:$d}}){projectV2Item{id}}}',
+             "-f", f"p={pid}", "-f", f"i={iid}", "-f", f"f={fn['id']}", "-f", f"d={dval}"],
+            capture_output=True, text=True
+        )
+
+fn_na = fields.get("Next action")
+if fn_na:
+    subprocess.run(
+        ["gh", "api", "graphql", "-f",
+         'query=mutation($p:ID!,$i:ID!,$f:ID!,$t:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{text:$t}}){projectV2Item{id}}}',
+         "-f", f"p={pid}", "-f", f"i={iid}", "-f", f"f={fn_na['id']}", "-f", f"t={next_a}"],
+        capture_output=True, text=True
+    )
+print("OK Sincronizado directamente en Project #5 (HB Engineering).")
+PY

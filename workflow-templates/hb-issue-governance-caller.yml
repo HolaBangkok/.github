@@ -1,0 +1,14 @@
+name: HB Issue Governance
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened]
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  governance:
+    uses: HolaBangkok/.github/.github/workflows/issue-governance.yml@main
+    secrets: inherit

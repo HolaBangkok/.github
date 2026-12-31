@@ -1,0 +1,109 @@
+name: "Task — Tarea operativa o de ingeniería"
+description: "Registrar una tarea accionable con todos los campos obligatorios de HB Engineering."
+title: ""
+type: Task
+projects: ["HolaBangkok/5"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Completa los **7 campos obligatorios de gobernanza** para sincronizar esta tarjeta con **HB Engineering**.
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Prioridad operativa en HB Engineering (P0 emergencia -> P3 baja).
+      options:
+        - P0
+        - P1
+        - P2
+        - P3
+    validations:
+      required: true
+
+  - type: dropdown
+    id: status
+    attributes:
+      label: Status
+      description: Columna inicial dentro del tablero HB Engineering.
+      options:
+        - Draft
+        - Backlog
+        - Todo
+        - In progress
+        - Blocked
+        - Waiting Peter
+        - In review
+        - Done
+      default: 2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: executor
+    attributes:
+      label: Executor
+      description: Responsable principal de ejecutar la tarea o resolver el issue.
+      options:
+        - Peter
+        - Nim
+        - OpenCode
+        - Gemini
+        - Mini
+        - Hermes
+        - Pi / Qoder
+    validations:
+      required: true
+
+  - type: dropdown
+    id: llm
+    attributes:
+      label: LLM
+      description: Modelo asignado (o Humano (N/A) si es gestión humana/física).
+      options:
+        - Humano (N/A)
+        - Gemini
+        - GPT / Codex
+        - DeepSeek
+        - Claude
+        - Qwen / Local
+        - Por asignar
+    validations:
+      required: true
+
+  - type: input
+    id: start_date
+    attributes:
+      label: Start date
+      description: Fecha estimada o real de inicio en formato ISO obligatorio YYYY-MM-DD.
+      placeholder: "2026-12-31"
+    validations:
+      required: true
+
+  - type: input
+    id: target_date
+    attributes:
+      label: Target date
+      description: Fecha objetivo de cierre en formato ISO obligatorio YYYY-MM-DD (>= Start date).
+      placeholder: "2027-01-07"
+    validations:
+      required: true
+
+  - type: input
+    id: next_action
+    attributes:
+      label: Next action
+      description: Próximo paso concreto, accionable y verificable en una línea.
+      placeholder: "Ej.: Capturar salida real del comando y abrir PR con test anti-regresión"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Objetivo y criterio de cierre
+      description: Qué resultado concreto debe quedar entregado y cómo se verifica su cierre.
+      placeholder: "Describe el alcance, entregable esperado y verificación..."
+    validations:
+      required: true
