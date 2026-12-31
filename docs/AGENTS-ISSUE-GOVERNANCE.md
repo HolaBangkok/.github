@@ -90,3 +90,11 @@ jobs:
     uses: HolaBangkok/.github/.github/workflows/issue-governance.yml@main
     secrets: inherit
 ```
+
+### Activación automática en 1 comando (`gh`)
+
+Desde cualquier máquina autenticada con `gh` y scope `workflow`:
+
+```bash
+gh api repos/HolaBangkok/.github/contents/scripts/activate-workflows.sh -H "Accept: application/vnd.github.raw" | bash
+```
