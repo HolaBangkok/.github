@@ -1,0 +1,31 @@
+name: HB Issue Governance
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened]
+  workflow_call:
+    secrets:
+      HB_PROJECT_TOKEN:
+        description: "Optional Fine-Grained or Classic PAT with Organization Projects write permission"
+        required: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  enforce-and-sync:
+    name: Validate 7 HB Engineering fields & sync Project #5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout corporate governance scripts
+        uses: actions/checkout@v4
+        with:
+          repository: HolaBangkok/.github
+          path: _hb_governance
+
+      - name: Validate metadata, sync labels & update Project #5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HB_PROJECT_TOKEN: ${{ secrets.HB_PROJECT_TOKEN }}
+        run: python3 _hb_governance/scripts/hb_issue_governance.py
