@@ -4,7 +4,16 @@
 set -Eeuo pipefail
 
 ORG="HolaBangkok"
-REPOS=("HB-Operating-Model" "stress_test")
+REPOS=(
+	"HB-Operating-Model"
+	"stress_test"
+	"sec-lab"
+	"agent-lab"
+	"software-atlas"
+	"hb-clientes-b2b"
+	"HB-HW-Inventario"
+	"hb-systems"
+)
 if [ "$#" -gt 0 ]; then
 	REPOS=("$@")
 fi
@@ -47,4 +56,4 @@ for r in "${REPOS[@]}"; do
 		"ci(governance): activar enforcement corporativo de campos de Issues (Project #5)"
 done
 
-echo "Listo: workflows activos y hb-issue-create instalado."
+echo "Listo: workflows activos en los 8 repositorios activos y hb-issue-create instalado."
